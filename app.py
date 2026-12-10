@@ -13,25 +13,31 @@ st.set_page_config(
 
 st.title("Medición de la cobertura de suelos")
 
-CATEGORIAS = [
+CRITERIOS = [
     "Suelo",
     "Rastrojos o mantillo",
     "Vegetación arvense",
     "Vegetación cultivada",
 ]
 
-# Colores de alto contraste solicitados
+REFERENCIAS = ["Ref 1", "Ref 2", "Ref 3"]
+
 COLORES_RGB = {
     "Vegetación cultivada": (0, 255, 0),     # Verde brilloso
     "Vegetación arvense": (255, 255, 0),    # Amarillo
-    "Suelo": (0, 0, 0),                     # Negro (suelo desnudo)
+    "Suelo": (0, 0, 0),                     # Negro
     "Rastrojos o mantillo": (255, 0, 0),    # Rojo brilloso
 }
 
-if "puntos_muestra" not in st.session_state:
-    st.session_state.puntos_muestra = {}
+# Clave única por criterio y referencia: e.g. "Suelo | Ref 1"
+if "muestras_ref" not in st.session_state:
+    st.session_state.muestras_ref = {}
 if "ultimo_clic_id" not in st.session_state:
     st.session_state.ultimo_clic_id = None
+
+
+def clave_ref(criterio: str, ref: str) -> str:
+    return f"{criterio} | {ref}"
 
 
 def extraer_parche_lab(img_lab: np.ndarray, x: int, y: int, radio: int) -> np.ndarray:
@@ -43,51 +49,65 @@ def extraer_parche_lab(img_lab: np.ndarray, x: int, y: int, radio: int) -> np.nd
     return img_lab[y0:y1, x0:x1].reshape(-1, 3)
 
 
-def segmentar_con_puntos(
+def segmentar_con_referencias(
     rgb: np.ndarray,
     puntos_px: dict[str, tuple[int, int]],
     radio: int,
 ):
     """
     Clasifica cada píxel en espacio CIELAB según la distancia mínima
-    a las categorías muestreadas por el operario.
+    a las referencias marcadas (hasta 3 por criterio).
+    Suma las referencias usadas de cada criterio y asigna 0.0 si no se usó ninguna.
     """
     img_lab = color.rgb2lab(rgb)
     h, w, _ = rgb.shape
     pixeles_lab = img_lab.reshape(-1, 3)
 
-    cats_activas = [c for c in CATEGORIAS if c in puntos_px]
+    # Lista de referencias activas: [(criterio, ref, (x, y)), ...]
+    activas = []
+    for crit in CRITERIOS:
+        for ref in REFERENCIAS:
+            k = clave_ref(crit, ref)
+            if k in puntos_px:
+                activas.append((crit, ref, puntos_px[k]))
+
+    if not activas:
+        zeros = {
+            "pct_suelo_cubierto": 0.0,
+            "pct_suelo": 0.0,
+            "pct_rastrojos_o_mantillo": 0.0,
+            "pct_vegetacion_arvense": 0.0,
+            "pct_vegetacion_cultivada": 0.0,
+        }
+        return rgb.copy(), zeros
+
     centroides = []
-    for c in cats_activas:
-        px, py = puntos_px[c]
+    criterios_por_slot = []
+    for crit, _ref, (px, py) in activas:
         px_c = min(max(0, int(px)), w - 1)
         py_c = min(max(0, int(py)), h - 1)
         parche = extraer_parche_lab(img_lab, px_c, py_c, radio)
         centroides.append(parche.mean(axis=0))
+        criterios_por_slot.append(crit)
 
-    centroides_arr = np.stack(centroides, axis=0)
+    centroides_arr = np.stack(centroides, axis=0)  # (M, 3)
     distancias = np.linalg.norm(pixeles_lab[None, :, :] - centroides_arr[:, None, :], axis=2)
-    idx_min = np.argmin(distancias, axis=0)
+    idx_min = np.argmin(distancias, axis=0)  # 0 .. M-1
+    mascara_slot = idx_min.reshape(h, w)
 
-    mascara_idx = idx_min.reshape(h, w)
-    total = mascara_idx.size
-
-    porcentajes = {}
+    total = mascara_slot.size
+    porc_criterio = {crit: 0.0 for crit in CRITERIOS}
     visual = np.zeros_like(rgb)
 
-    for i, cat in enumerate(cats_activas):
-        mascara_cat = mascara_idx == i
-        porcentajes[cat] = float(np.sum(mascara_cat) / total * 100.0)
-        visual[mascara_cat] = COLORES_RGB[cat]
+    for slot_idx, crit in enumerate(criterios_por_slot):
+        mascara_s = mascara_slot == slot_idx
+        porc_criterio[crit] += float(np.sum(mascara_s) / total * 100.0)
+        visual[mascara_s] = COLORES_RGB[crit]
 
-    for cat in CATEGORIAS:
-        if cat not in porcentajes:
-            porcentajes[cat] = 0.0
-
-    pct_suelo = porcentajes["Suelo"]
-    pct_rastrojos = porcentajes["Rastrojos o mantillo"]
-    pct_arvense = porcentajes["Vegetación arvense"]
-    pct_cultivo = porcentajes["Vegetación cultivada"]
+    pct_suelo = porc_criterio["Suelo"]
+    pct_rastrojos = porc_criterio["Rastrojos o mantillo"]
+    pct_arvense = porc_criterio["Vegetación arvense"]
+    pct_cultivo = porc_criterio["Vegetación cultivada"]
     pct_suelo_cubierto = pct_rastrojos + pct_arvense + pct_cultivo
 
     mezcla = (0.55 * rgb.astype(np.float32) + 0.45 * visual.astype(np.float32)).astype(np.uint8)
@@ -103,10 +123,6 @@ def segmentar_con_puntos(
 
 
 def construir_comparativa_png(img_orig: Image.Image, img_proc_arr: np.ndarray, nombre: str) -> bytes:
-    """
-    Compone una imagen lado a lado (original izquierda, procesada derecha)
-    tal como se muestra en pantalla y la devuelve en bytes PNG.
-    """
     orig_rgb = img_orig.convert("RGB")
     proc_pil = Image.fromarray(img_proc_arr).convert("RGB")
 
@@ -138,7 +154,6 @@ def construir_excel_bytes(df: pd.DataFrame) -> bytes:
     return buf.getvalue()
 
 
-# Orden y títulos exactos solicitados
 tab_fundamentos, tab_instrucciones, tab_medicion = st.tabs(
     [
         "Fundamentos",
@@ -152,15 +167,15 @@ with tab_fundamentos:
     st.write(
         "La medición de la cobertura del suelo mediante fotografías cenitales (perpendiculares "
         "al plano del suelo, habitualmente a 1 m de altura) estima la proporción de la "
-        "superficie ocupada por suelo desnudo, rastrojos o mantillo, vegetación arvense y "
+        "superficie ocupada por suelo, rastrojos o mantillo, vegetación arvense y "
         "vegetación cultivada."
     )
     st.markdown(
         """
         ### Principio y aplicaciones
         * **Espacio de color CIELAB:** al evaluar diferencias cromáticas en el espacio CIELAB, se atenúa el efecto de variaciones moderadas de iluminación frente a umbrales fijos en RGB puro.
-        * **Calibración operativa:** el operario marca puntos representativos de cada **Tipo de Cobertura** en la foto y el sistema asigna cada píxel a la muestra más cercana para calcular porcentajes de área.
-        * **Aplicaciones:** evaluación de protección del suelo frente a la erosión hídrica, seguimiento de la cobertura del cultivo y los residuos/mantillo, y cuantificación objetiva de la presencia de vegetación arvense.
+        * **Referencias múltiples por criterio:** cada criterio admite hasta tres referencias (`Ref 1`, `Ref 2`, `Ref 3`) para capturar distintos matices (por ejemplo, tonos claros u oscuros o zonas con distinta luz). Si se usa más de una referencia del mismo criterio, sus porcentajes se suman en el criterio general; si no se marca ninguna, el criterio queda en `0.00%`.
+        * **Aplicaciones:** evaluación de protección del suelo frente a la erosión hídrica, seguimiento de la cobertura del cultivo y los residuos/mantillo, y cuantificación objetiva de la vegetación arvense.
 
         ### Referencias bibliográficas
         * Campillo, C., Prieto, M. H., Daza, C., & Monino, M. J. (2008). Using digital images to characterize canopy coverage and light interception in processing tomato. *HortScience*, 43(6), 1780–1786.
@@ -173,11 +188,11 @@ with tab_instrucciones:
     st.subheader("Instrucciones de uso")
     st.markdown(
         """
-        1. **Abrí la pestaña Medición y cargá las fotos:** seleccioná una o más fotografías cenitales en formato JPG o PNG.
-        2. **Elegí el Tipo de Cobertura:** seleccioná **Suelo**, **Rastrojos o mantillo**, **Vegetación arvense** o **Vegetación cultivada**.
-        3. **Marcá el punto sobre la foto:** hacé clic sobre una zona clara y representativa de esa categoría en la imagen. Repetí el procedimiento para las demás categorías presentes.
-        4. **Ajustá la escala del punto y el muestreo:** regulá los controles deslizantes para adaptar el tamaño del punto visible y el entorno de píxeles promediado.
-        5. **Revisá y descargá:** verificá la fotografía original junto a la procesada, descargá la imagen comparativa en PNG y exportá la planilla completa en formato Excel (`.xlsx`).
+        1. **Cargá las fotos en Medición:** seleccioná una o más fotografías cenitales en formato JPG o PNG.
+        2. **Elegí el Tipo de Cobertura y la referencia (`Ref 1`, `Ref 2` o `Ref 3`):** podés usar hasta tres referencias por criterio para captar distintos matices.
+        3. **Marcá el punto sobre la imagen:** hacé clic sobre una zona representativa del matiz elegido. Si no marcás un criterio, su valor será `0.00%`; si marcás varias referencias del mismo criterio, se suman en ese criterio.
+        4. **Ajustá la escala del punto y el muestreo:** modificá los controles deslizantes según la resolución de la foto y el tamaño de muestra deseado.
+        5. **Revisá y descargá:** observá la foto original y la procesada, descargá la imagen comparativa en PNG y exportá la planilla en Excel (`.xlsx`).
         """
     )
 
@@ -212,11 +227,30 @@ with tab_medicion:
             "Colores de segmentación: Verde brilloso = Vegetación cultivada | "
             "Amarillo = Vegetación arvense | Negro = Suelo | Rojo brilloso = Rastrojos o mantillo"
         )
-        tipo_cobertura = st.radio(
-            "Seleccioná la categoría y hacé clic sobre la foto para ubicar su punto:",
-            options=CATEGORIAS,
-            horizontal=True,
-        )
+
+        col_crit, col_ref = st.columns([2, 1])
+        with col_crit:
+            tipo_cobertura = st.radio(
+                "Seleccioná el criterio:",
+                options=CRITERIOS,
+                horizontal=True,
+            )
+        with col_ref:
+            ref_elegida = st.radio(
+                "Referencia de matiz:",
+                options=REFERENCIAS,
+                horizontal=True,
+            )
+
+        # Estado de referencias cargadas por criterio
+        resumen_refs = []
+        for crit in CRITERIOS:
+            usadas = [r for r in REFERENCIAS if clave_ref(crit, r) in st.session_state.muestras_ref]
+            if not usadas:
+                resumen_refs.append(f"**{crit}**: sin marcas (0%)")
+            else:
+                resumen_refs.append(f"**{crit}**: {', '.join(usadas)} ({len(usadas)} ref.)")
+        st.markdown(" · ".join(resumen_refs))
 
         img_base = Image.open(archivos[0]).convert("RGB")
         rgb_base = np.array(img_base)
@@ -227,19 +261,23 @@ with tab_medicion:
         alto_display = max(1, int(alto_orig * escala_img))
         img_display = img_base.resize((ancho_display, alto_display))
 
-        # Dibujar punto sólido (no círculo hueco) para cada categoría marcada
+        # Dibujar puntos sólidos con etiqueta de criterio y referencia
         img_marcada = img_display.copy()
         dibujo = ImageDraw.Draw(img_marcada)
-        for cat, (dx, dy) in st.session_state.puntos_muestra.items():
-            if 0 <= dx < ancho_display and 0 <= dy < alto_display:
-                col = COLORES_RGB[cat]
-                r = escala_punto
-                dibujo.ellipse((dx - r, dy - r, dx + r, dy + r), fill=col, outline=col)
-                dibujo.text(
-                    (min(dx + r + 5, ancho_display - 140), max(dy - 8, 2)),
-                    cat,
-                    fill=col,
-                )
+        for crit in CRITERIOS:
+            col = COLORES_RGB[crit]
+            for ref in REFERENCIAS:
+                k = clave_ref(crit, ref)
+                if k in st.session_state.muestras_ref:
+                    dx, dy = st.session_state.muestras_ref[k]
+                    if 0 <= dx < ancho_display and 0 <= dy < alto_display:
+                        r = escala_punto
+                        dibujo.ellipse((dx - r, dy - r, dx + r, dy + r), fill=col, outline=col)
+                        dibujo.text(
+                            (min(dx + r + 4, ancho_display - 165), max(dy - 8, 2)),
+                            f"{crit} ({ref})",
+                            fill=col,
+                        )
 
         coords = streamlit_image_coordinates(
             img_marcada,
@@ -249,26 +287,36 @@ with tab_medicion:
         )
 
         if coords is not None:
-            clic_id = (tipo_cobertura, coords["x"], coords["y"])
+            clic_id = (tipo_cobertura, ref_elegida, coords["x"], coords["y"])
             if clic_id != st.session_state.ultimo_clic_id:
                 st.session_state.ultimo_clic_id = clic_id
-                st.session_state.puntos_muestra[tipo_cobertura] = (int(coords["x"]), int(coords["y"]))
+                st.session_state.muestras_ref[clave_ref(tipo_cobertura, ref_elegida)] = (
+                    int(coords["x"]),
+                    int(coords["y"]),
+                )
                 st.rerun()
 
-        if st.button("Limpiar puntos"):
-            st.session_state.puntos_muestra = {}
-            st.session_state.ultimo_clic_id = None
-            st.rerun()
+        b1, b2 = st.columns([1, 5])
+        with b1:
+            if st.button("Limpiar todo"):
+                st.session_state.muestras_ref = {}
+                st.session_state.ultimo_clic_id = None
+                st.rerun()
+        with b2:
+            if st.button(f"Borrar referencias de {tipo_cobertura}"):
+                for ref in REFERENCIAS:
+                    st.session_state.muestras_ref.pop(clave_ref(tipo_cobertura, ref), None)
+                st.rerun()
 
-        if len(st.session_state.puntos_muestra) < 2:
+        if len(st.session_state.muestras_ref) < 2:
             st.warning(
-                "Marcá al menos dos puntos de distintas categorías en **Tipo de Cobertura** "
-                "sobre la imagen para calcular los porcentajes."
+                "Marcá al menos dos referencias en total sobre la imagen para comparar tonos "
+                "y calcular porcentajes."
             )
         else:
             puntos_originales = {
-                cat: (int(dx / escala_img), int(dy / escala_img))
-                for cat, (dx, dy) in st.session_state.puntos_muestra.items()
+                k: (int(dx / escala_img), int(dy / escala_img))
+                for k, (dx, dy) in st.session_state.muestras_ref.items()
             }
 
             st.subheader("Resultados por fotografía")
@@ -277,7 +325,7 @@ with tab_medicion:
             for archivo in archivos:
                 img_pil = Image.open(archivo).convert("RGB")
                 rgb_arr = np.array(img_pil)
-                mezcla, met = segmentar_con_puntos(rgb_arr, puntos_originales, radio_muestreo)
+                mezcla, met = segmentar_con_referencias(rgb_arr, puntos_originales, radio_muestreo)
 
                 with st.expander(
                     f"{archivo.name} — Suelo cubierto: {met['pct_suelo_cubierto']}%",
