@@ -51,6 +51,7 @@ ESTILO_INTA = {
     "azul_primario": "#466183",
     "azul_secundario": "#768BA6",
     "azul_palido": "#A3B3C6",
+    "celeste_fondo": "#E6EDF4",
     "gris_borde": "#DCE2EA",
     "texto": "#404040",
     "texto_suave": "#5F6B7A",
@@ -87,6 +88,10 @@ def aplicar_identidad_inta(cfg):
             html, body, [class*="css"] {{
                 font-family: 'Roboto', 'Arial', sans-serif;
                 color: {cfg["texto"]};
+            }}
+            [data-testid="stAppViewContainer"],
+            [data-testid="stHeader"] {{
+                background-color: {cfg["celeste_fondo"]} !important;
             }}
             .block-container {{
                 padding-top: 1.25rem;
@@ -170,7 +175,7 @@ def aplicar_identidad_inta(cfg):
             /* Pestanas sobrias */
             .stTabs [data-baseweb="tab-list"] {{
                 gap: 6px;
-                border-bottom: 1px solid {cfg["gris_borde"]};
+                border-bottom: 1px solid {cfg["azul_palido"]};
                 margin-bottom: 1rem;
             }}
             .stTabs [data-baseweb="tab"] {{
