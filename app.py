@@ -94,20 +94,23 @@ def aplicar_identidad_inta(cfg):
                 max-width: 1260px;
             }}
 
-            /* Bandas institucionales por key de st.container (Streamlit >= 1.36) */
+            /* Bandas institucionales por key de st.container */
             .st-key-inta_banda_superior {{
                 background: {cfg["azul_primario"]} !important;
                 border-bottom: 4px solid {cfg["azul_palido"]} !important;
                 border-radius: 6px !important;
                 padding: 16px 24px !important;
                 margin-bottom: 1.2rem !important;
+                box-sizing: border-box !important;
             }}
             .st-key-inta_banda_inferior {{
                 margin-top: 2.5rem !important;
                 background: {cfg["azul_primario"]} !important;
                 border-top: 3px solid {cfg["azul_palido"]} !important;
                 border-radius: 6px !important;
-                padding: 8px 20px !important;
+                padding: 12px 24px !important;
+                min-height: 56px !important;
+                box-sizing: border-box !important;
             }}
 
             .inta-banner-left {{
@@ -128,31 +131,40 @@ def aplicar_identidad_inta(cfg):
                 color: #FFFFFF !important;
             }}
             .inta-footer-text {{
-                font-size: 0.82rem;
+                font-size: 0.85rem;
+                font-weight: 400;
                 color: #FFFFFF !important;
-                margin: 0;
-                line-height: 1.35;
+                margin: 0 !important;
+                padding: 2px 0 !important;
+                line-height: 1.4 !important;
             }}
             .inta-footer-right-text {{
-                font-size: 0.82rem;
+                font-size: 0.85rem;
+                font-weight: 400;
                 color: #FFFFFF !important;
-                margin: 0;
+                margin: 0 !important;
+                padding: 2px 0 !important;
+                line-height: 1.4 !important;
                 text-align: right;
-                line-height: 1.35;
+                white-space: nowrap;
             }}
 
             /* Imagenes dentro de las bandas INTA: preservar proporcion */
+            .st-key-inta_banda_superior [data-testid="stImage"],
             .st-key-inta_banda_superior img {{
-                max-height: 52px;
+                max-height: 52px !important;
+                height: auto !important;
                 width: auto !important;
                 object-fit: contain;
                 margin-left: auto;
             }}
+            .st-key-inta_banda_inferior [data-testid="stImage"],
             .st-key-inta_banda_inferior img {{
-                max-height: 28px;
+                max-height: 30px !important;
+                height: auto !important;
                 width: auto !important;
                 object-fit: contain;
-                margin-left: auto;
+                margin: 0 0 0 auto !important;
             }}
 
             /* Pestanas sobrias */
@@ -221,15 +233,20 @@ def render_pie_inta(cfg):
                 unsafe_allow_html=True,
             )
         with col_der:
-            c_lbl, c_img = st.columns([2, 1], vertical_alignment="center")
-            with c_lbl:
+            if logo_path:
+                c_lbl, c_img = st.columns([3, 1], vertical_alignment="center")
+                with c_lbl:
+                    st.markdown(
+                        f'<p class="inta-footer-right-text">{cfg["titulo_app"]}</p>',
+                        unsafe_allow_html=True,
+                    )
+                with c_img:
+                    st.image(logo_path, use_container_width=False)
+            else:
                 st.markdown(
                     f'<p class="inta-footer-right-text">{cfg["titulo_app"]}</p>',
                     unsafe_allow_html=True,
                 )
-            with c_img:
-                if logo_path:
-                    st.image(logo_path, use_container_width=False)
 
 
 aplicar_identidad_inta(ESTILO_INTA)
