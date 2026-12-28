@@ -94,17 +94,22 @@ def aplicar_identidad_inta(cfg):
                 max-width: 1260px;
             }}
 
-            /* Banda superior institucional (marcador via :has) */
-            div[data-testid="stVerticalBlock"]:has(> div.inta-top-marker) {{
-                background: {cfg["azul_primario"]};
-                border-bottom: 4px solid {cfg["azul_palido"]};
-                border-radius: 6px;
-                padding: 16px 24px;
-                margin-bottom: 1.2rem;
+            /* Bandas institucionales por key de st.container (Streamlit >= 1.36) */
+            .st-key-inta_banda_superior {{
+                background: {cfg["azul_primario"]} !important;
+                border-bottom: 4px solid {cfg["azul_palido"]} !important;
+                border-radius: 6px !important;
+                padding: 16px 24px !important;
+                margin-bottom: 1.2rem !important;
             }}
-            .inta-top-marker, .inta-bottom-marker {{
-                display: none;
+            .st-key-inta_banda_inferior {{
+                margin-top: 2.5rem !important;
+                background: {cfg["azul_primario"]} !important;
+                border-top: 3px solid {cfg["azul_palido"]} !important;
+                border-radius: 6px !important;
+                padding: 8px 20px !important;
             }}
+
             .inta-banner-left {{
                 border-left: 2px solid #FFFFFF;
                 padding-left: 16px;
@@ -120,38 +125,30 @@ def aplicar_identidad_inta(cfg):
                 margin: 3px 0 0 0;
                 font-size: 0.9rem;
                 font-weight: 300;
-                color: #FFFFFF;
-            }}
-
-            /* Banda inferior institucional mas fina */
-            div[data-testid="stVerticalBlock"]:has(> div.inta-bottom-marker) {{
-                margin-top: 2.5rem;
-                background: {cfg["azul_primario"]};
-                border-top: 3px solid {cfg["azul_palido"]};
-                border-radius: 6px;
-                padding: 8px 20px;
+                color: #FFFFFF !important;
             }}
             .inta-footer-text {{
                 font-size: 0.82rem;
-                color: #FFFFFF;
+                color: #FFFFFF !important;
                 margin: 0;
                 line-height: 1.35;
             }}
             .inta-footer-right-text {{
                 font-size: 0.82rem;
-                color: #FFFFFF;
+                color: #FFFFFF !important;
                 margin: 0;
                 text-align: right;
                 line-height: 1.35;
             }}
 
             /* Imagenes dentro de las bandas INTA: preservar proporcion */
-            div[data-testid="stVerticalBlock"]:has(> div.inta-top-marker) img {{
+            .st-key-inta_banda_superior img {{
                 max-height: 52px;
                 width: auto !important;
                 object-fit: contain;
+                margin-left: auto;
             }}
-            div[data-testid="stVerticalBlock"]:has(> div.inta-bottom-marker) img {{
+            .st-key-inta_banda_inferior img {{
                 max-height: 28px;
                 width: auto !important;
                 object-fit: contain;
@@ -197,8 +194,7 @@ def aplicar_identidad_inta(cfg):
 
 def render_cabecera_inta(cfg):
     logo_path = resolver_logo_inta(cfg)
-    with st.container():
-        st.markdown('<div class="inta-top-marker"></div>', unsafe_allow_html=True)
+    with st.container(key="inta_banda_superior"):
         col_txt, col_logo = st.columns([4, 1], vertical_alignment="center")
         with col_txt:
             st.markdown(
@@ -217,8 +213,7 @@ def render_cabecera_inta(cfg):
 
 def render_pie_inta(cfg):
     logo_path = resolver_logo_inta(cfg)
-    with st.container():
-        st.markdown('<div class="inta-bottom-marker"></div>', unsafe_allow_html=True)
+    with st.container(key="inta_banda_inferior"):
         col_izq, col_der = st.columns([3, 2], vertical_alignment="center")
         with col_izq:
             st.markdown(
