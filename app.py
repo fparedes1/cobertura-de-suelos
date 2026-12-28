@@ -24,13 +24,12 @@ CRITERIOS = [
 NIVELES = [1, 2, 3]
 
 COLORES_RGB = {
-    "Vegetación cultivada": (0, 255, 0),     # Verde brilloso
-    "Vegetación arvense": (255, 255, 0),    # Amarillo
-    "Suelo": (0, 0, 0),                     # Negro
-    "Rastrojos o mantillo": (255, 0, 0),    # Rojo brilloso
+    "Vegetación cultivada": (0, 255, 0),
+    "Vegetación arvense": (255, 255, 0),
+    "Suelo": (0, 0, 0),
+    "Rastrojos o mantillo": (255, 0, 0),
 }
 
-# Sombra/fondo suave por criterio para los recuadros de selección
 SOMBRA_CRITERIO = {
     "Vegetación cultivada": "rgba(0, 255, 0, 0.14)",
     "Vegetación arvense": "rgba(255, 255, 0, 0.22)",
@@ -45,19 +44,22 @@ BORDE_CRITERIO = {
     "Rastrojos o mantillo": "#dc2626",
 }
 
-if "muestras_ref" not in st.session_state:
-    st.session_state.muestras_ref = {}  # "Suelo_1": (dx, dy)
-if "centroides_guardados" not in st.session_state:
-    st.session_state.centroides_guardados = {}  # "Suelo_1": [L, a, b]
-if "seleccion_activa" not in st.session_state:
-    st.session_state.seleccion_activa = "Suelo_1"
-if "ultimo_clic_id" not in st.session_state:
-    st.session_state.ultimo_clic_id = None
+st.session_state.setdefault("muestras_ref", {})
+st.session_state.setdefault("centroides_guardados", {})
+st.session_state.setdefault("seleccion_activa", "Suelo_1")
+st.session_state.setdefault("ultimo_clic_id", None)
 
 
-def parsear_clave(clave: str) -> tuple[str, int]:
+def parsear_clave(clave: str):
+    if "_" not in clave:
+        return None, None
     criterio, nivel_str = clave.rsplit("_", 1)
-    return criterio, int(nivel_str)
+    if criterio not in CRITERIOS:
+        return None, None
+    try:
+        return criterio, int(nivel_str)
+    except ValueError:
+        return None, None
 
 
 def extraer_parche_lab(img_lab: np.ndarray, x: int, y: int, radio: int) -> np.ndarray:
@@ -66,39 +68,43 @@ def extraer_parche_lab(img_lab: np.ndarray, x: int, y: int, radio: int) -> np.nd
     x1 = min(w, x + radio + 1)
     y0 = max(0, y - radio)
     y1 = min(h, y + radio + 1)
-    return img_lab[y0:y1, x0:x1].reshape(-1, 3)
+    parche = img_lab[y0:y1, x0:x1]
+    if parche.size == 0:
+        return img_lab[min(max(0, y), h - 1), min(max(0, x), w - 1)].reshape(1, 3)
+    return parche.reshape(-1, 3)
 
 
 def calcular_centroides_desde_imagen(
     rgb: np.ndarray,
-    puntos_px: dict[str, tuple[int, int]],
+    puntos_px: dict,
     radio: int,
-) -> dict[str, list[float]]:
-    img_lab = color.rgb2lab(rgb)
-    h, w, _ = rgb.shape
+) -> dict:
+    img_lab = color.rgb2lab(rgb).astype(np.float32)
+    h, w, _ = img_lab.shape
     centroides = {}
     for clave, (px, py) in puntos_px.items():
+        crit, _ = parsear_clave(clave)
+        if crit is None:
+            continue
         px_c = min(max(0, int(px)), w - 1)
         py_c = min(max(0, int(py)), h - 1)
         parche = extraer_parche_lab(img_lab, px_c, py_c, radio)
-        centroides[clave] = parche.mean(axis=0).astype(float).tolist()
+        vec = parche.mean(axis=0)
+        if np.all(np.isfinite(vec)):
+            centroides[clave] = [float(vec[0]), float(vec[1]), float(vec[2])]
     return centroides
 
 
-def segmentar_con_centroides(
-    rgb: np.ndarray,
-    centroides_dict: dict[str, list[float]],
-):
-    """
-    Clasifica cada píxel en espacio CIELAB según la distancia mínima
-    a los centroides guardados (hasta 3 niveles por criterio).
-    Suma los niveles usados de cada criterio; si no hay ninguno, asigna 0.0.
-    """
-    activas = [
-        (clave, np.array(lab_vec, dtype=np.float32))
-        for clave, lab_vec in centroides_dict.items()
-        if parsear_clave(clave)[0] in CRITERIOS
-    ]
+def segmentar_con_centroides(rgb: np.ndarray, centroides_dict: dict, chunk_size: int = 250_000):
+    activas = []
+    for clave, lab_vec in centroides_dict.items():
+        crit, _ = parsear_clave(clave)
+        if crit is None:
+            continue
+        if isinstance(lab_vec, (list, tuple)) and len(lab_vec) == 3:
+            arr = np.asarray(lab_vec, dtype=np.float32)
+            if np.all(np.isfinite(arr)):
+                activas.append((crit, arr))
 
     if not activas:
         zeros = {
@@ -110,25 +116,34 @@ def segmentar_con_centroides(
         }
         return rgb.copy(), zeros
 
-    img_lab = color.rgb2lab(rgb)
+    img_lab = color.rgb2lab(rgb).astype(np.float32)
     h, w, _ = rgb.shape
-    pixeles_lab = img_lab.reshape(-1, 3).astype(np.float32)
+    total_px = h * w
+    pixeles_lab = img_lab.reshape(total_px, 3)
 
-    criterios_slot = [parsear_clave(clave)[0] for clave, _ in activas]
-    centroides_arr = np.stack([vec for _, vec in activas], axis=0)  # (M, 3)
+    criterios_slot = [c for c, _ in activas]
+    centroides_arr = np.stack([v for _, v in activas], axis=0)  # (M, 3)
 
-    distancias = np.linalg.norm(pixeles_lab[None, :, :] - centroides_arr[:, None, :], axis=2)
-    idx_min = np.argmin(distancias, axis=0)
+    idx_min = np.empty(total_px, dtype=np.int32)
+    for inicio in range(0, total_px, chunk_size):
+        fin = min(inicio + chunk_size, total_px)
+        bloque = pixeles_lab[inicio:fin]  # (B, 3)
+        # ||p - c||^2 = ||p||^2 + ||c||^2 - 2 p·c (bajo consumo de RAM)
+        diff = bloque[:, None, :] - centroides_arr[None, :, :]
+        dist2 = np.sum(diff * diff, axis=2)
+        idx_min[inicio:fin] = np.argmin(dist2, axis=1)
+
     mascara_slot = idx_min.reshape(h, w)
 
-    total = mascara_slot.size
     porc_criterio = {crit: 0.0 for crit in CRITERIOS}
-    visual = np.zeros_like(rgb)
+    visual = np.zeros_like(rgb, dtype=np.uint8)
 
     for slot_idx, crit in enumerate(criterios_slot):
         mascara_s = mascara_slot == slot_idx
-        porc_criterio[crit] += float(np.sum(mascara_s) / total * 100.0)
-        visual[mascara_s] = COLORES_RGB[crit]
+        cnt = int(np.sum(mascara_s))
+        if cnt > 0:
+            porc_criterio[crit] += (cnt / total_px) * 100.0
+            visual[mascara_s] = COLORES_RGB[crit]
 
     pct_suelo = porc_criterio["Suelo"]
     pct_rastrojos = porc_criterio["Rastrojos o mantillo"]
@@ -136,7 +151,11 @@ def segmentar_con_centroides(
     pct_cultivo = porc_criterio["Vegetación cultivada"]
     pct_suelo_cubierto = pct_rastrojos + pct_arvense + pct_cultivo
 
-    mezcla = (0.55 * rgb.astype(np.float32) + 0.45 * visual.astype(np.float32)).astype(np.uint8)
+    mezcla = np.clip(
+        0.55 * rgb.astype(np.float32) + 0.45 * visual.astype(np.float32),
+        0,
+        255,
+    ).astype(np.uint8)
 
     metricas = {
         "pct_suelo_cubierto": round(pct_suelo_cubierto, 2),
@@ -151,16 +170,12 @@ def segmentar_con_centroides(
 def construir_comparativa_png(img_orig: Image.Image, img_proc_arr: np.ndarray, nombre: str) -> bytes:
     orig_rgb = img_orig.convert("RGB")
     proc_pil = Image.fromarray(img_proc_arr).convert("RGB")
-
     w1, h1 = orig_rgb.size
     proc_resized = proc_pil.resize((w1, h1))
 
     margen_sup = 36
     separador = 12
-    ancho_total = w1 * 2 + separador
-    alto_total = h1 + margen_sup
-
-    lienzo = Image.new("RGB", (ancho_total, alto_total), (255, 255, 255))
+    lienzo = Image.new("RGB", (w1 * 2 + separador, h1 + margen_sup), (255, 255, 255))
     dib = ImageDraw.Draw(lienzo)
     dib.text((10, 10), f"Original - {nombre}", fill=(0, 0, 0))
     dib.text((w1 + separador + 10, 10), f"Procesada - {nombre}", fill=(0, 0, 0))
@@ -180,12 +195,12 @@ def construir_excel_bytes(df: pd.DataFrame) -> bytes:
     return buf.getvalue()
 
 
+def activar_nivel(nivel_label: str):
+    st.session_state.seleccion_activa = nivel_label
+
+
 tab_fundamentos, tab_instrucciones, tab_medicion = st.tabs(
-    [
-        "Fundamentos",
-        "Instrucciones de uso",
-        "Medición",
-    ]
+    ["Fundamentos", "Instrucciones de uso", "Medición"]
 )
 
 with tab_fundamentos:
@@ -199,12 +214,12 @@ with tab_fundamentos:
     st.markdown(
         """
         ### Espacio CIELAB y relación con ImageJ
-        * **Qué es CIELAB:** es un espacio colorimétrico perceptual (CIE $L^*a^*b^*$) que separa la luminancia ($L^*$, brillo/oscuridad) de los ejes cromáticos ($a^*$, verde-rojo; $b^*$, azul-amarillo). A diferencia de RGB, reduce la mezcla directa entre iluminación y tono.
-        * **Vínculo con ImageJ:** CIELAB no es exclusivo de un solo programa; se utiliza en flujos de análisis de imágenes científicas (incluidos complementos y conversiones de color en ImageJ/Fiji) y aquí se aplica de forma reproducible en Python.
+        * **Qué es CIELAB:** es un espacio colorimétrico perceptual (CIE $L^*a^*b^*$) que separa la luminancia ($L^*$) de los ejes cromáticos ($a^*$, verde-rojo; $b^*$, azul-amarillo).
+        * **Vínculo con ImageJ:** se emplea en análisis de imágenes científicas (incluidos flujos y complementos de conversión en ImageJ/Fiji) y aquí se replica de forma reproducible en Python.
 
         ### Escalas de trabajo
-        * **Escala del punto marcador (px):** controla únicamente el tamaño visual del punto dibujado sobre la imagen de referencia para facilitar su lectura.
-        * **Radio de muestreo cromático (px):** define el tamaño de la ventana cuadrada alrededor del punto clicado cuyos píxeles se promedian en CIELAB para estimar el tono de referencia.
+        * **Escala del punto marcador (px):** tamaño visual del punto sólido dibujado sobre la imagen.
+        * **Radio de muestreo cromático (px):** tamaño de la ventana cuadrada alrededor del punto clicado cuyos píxeles se promedian en CIELAB.
 
         ### Aplicaciones
         * Evaluación de protección del suelo frente a la erosión hídrica.
@@ -223,10 +238,10 @@ with tab_instrucciones:
     st.markdown(
         """
         1. **Cargá las fotos en Medición:** seleccioná una o más fotografías en formato JPG o PNG.
-        2. **Elegí el nivel dentro del recuadro del Criterio:** cada criterio (**Suelo**, **Rastrojos o mantillo**, **Vegetación arvense**, **Vegetación cultivada**) tiene tres niveles (`_1`, `_2`, `_3`) para matices distintos.
-        3. **Hacé clic sobre la foto:** marcá el tono correspondiente. Si usás varios niveles de un mismo criterio, sus porcentajes se suman; si no usás ninguno, queda en `0.00%`.
-        4. **Ajustá las escalas:** usá *Escala del punto marcador* para ver mejor el punto y *Radio de muestreo cromático* para ampliar o achicar el promedio de color.
-        5. **Guardá o reutilizá referencias:** descargá el archivo JSON de referencias para analizar la misma tanda o futuras fotografías sin recalibrar desde cero.
+        2. **Elegí el nivel dentro del recuadro del Criterio:** cada criterio tiene tres niveles (`_1`, `_2`, `_3`) para matices distintos.
+        3. **Hacé clic sobre la foto:** marcá el tono correspondiente. Varios niveles del mismo criterio se suman; si no usás ninguno, queda en `0.00%`.
+        4. **Ajustá las escalas:** usá *Escala del punto marcador* para el tamaño visual y *Radio de muestreo cromático* para el promedio en CIELAB.
+        5. **Guardá o reutilizá referencias:** descargá o cargá el archivo JSON para tandas actuales o futuras.
         6. **Exportá resultados:** descargá la imagen comparativa en PNG y la planilla en Excel (`.xlsx`).
         """
     )
@@ -238,7 +253,6 @@ with tab_medicion:
         accept_multiple_files=True,
     )
 
-    # Cargar referencias guardadas desde JSON (para esta tanda o futuras)
     with st.expander("Referencias de color guardadas (cargar / exportar)", expanded=False):
         archivo_refs = st.file_uploader(
             "Cargar archivo de referencias (.json)",
@@ -248,12 +262,15 @@ with tab_medicion:
         if archivo_refs is not None:
             try:
                 datos_json = json.load(archivo_refs)
-                if isinstance(datos_json, dict) and "centroides_lab" in datos_json:
-                    st.session_state.centroides_guardados = {
-                        k: [float(x) for x in v]
-                        for k, v in datos_json["centroides_lab"].items()
-                        if "_" in k and parsear_clave(k)[0] in CRITERIOS
-                    }
+                if isinstance(datos_json, dict) and isinstance(datos_json.get("centroides_lab"), dict):
+                    validos = {}
+                    for k, v in datos_json["centroides_lab"].items():
+                        crit, _ = parsear_clave(k)
+                        if crit and isinstance(v, list) and len(v) == 3:
+                            arr = np.asarray(v, dtype=np.float32)
+                            if np.all(np.isfinite(arr)):
+                                validos[k] = [float(x) for x in v]
+                    st.session_state.centroides_guardados = validos
                     st.success("Referencias cargadas correctamente.")
                 else:
                     st.error("El JSON no tiene el formato esperado.")
@@ -286,7 +303,6 @@ with tab_medicion:
                 min_value=2,
                 max_value=20,
                 value=6,
-                help="Tamaño visual del punto sólido dibujado sobre la imagen.",
             )
         with c_cfg2:
             radio_muestreo = st.slider(
@@ -294,7 +310,6 @@ with tab_medicion:
                 min_value=2,
                 max_value=25,
                 value=8,
-                help="Mitad del ancho de la ventana de píxeles promediada en CIELAB para cada clic.",
             )
 
         st.subheader("Criterio")
@@ -303,7 +318,6 @@ with tab_medicion:
             "Negro = Suelo | Rojo brilloso = Rastrojos o mantillo"
         )
 
-        # Recuadros por criterio con sombra de color de referencia y 3 niveles (_1, _2, _3)
         cols_crit = st.columns(4)
         for idx_c, crit in enumerate(CRITERIOS):
             sombra = SOMBRA_CRITERIO[crit]
@@ -327,19 +341,19 @@ with tab_medicion:
                 elegido = st.radio(
                     f"Niveles de {crit}",
                     options=niveles_labels,
-                    index=niveles_labels.index(st.session_state.seleccion_activa)
-                    if st.session_state.seleccion_activa in niveles_labels
-                    else 0,
                     key=f"radio_{crit}",
                     label_visibility="collapsed",
                 )
-                if st.button(f"Activar {elegido}", key=f"btn_act_{crit}", use_container_width=True):
-                    st.session_state.seleccion_activa = elegido
-                    st.rerun()
+                st.button(
+                    f"Activar {elegido}",
+                    key=f"btn_act_{crit}",
+                    use_container_width=True,
+                    on_click=activar_nivel,
+                    args=(elegido,),
+                )
 
         st.markdown(f"**Nivel activo para el próximo clic:** `{st.session_state.seleccion_activa}`")
 
-        # Si hay fotografías, mostrar selector interactivo y recalcular centroides
         if archivos:
             img_base = Image.open(archivos[0]).convert("RGB")
             rgb_base = np.array(img_base)
@@ -353,8 +367,8 @@ with tab_medicion:
             img_marcada = img_display.copy()
             dibujo = ImageDraw.Draw(img_marcada)
             for clave, (dx, dy) in st.session_state.muestras_ref.items():
-                crit, _nivel = parsear_clave(clave)
-                if 0 <= dx < ancho_display and 0 <= dy < alto_display:
+                crit, _ = parsear_clave(clave)
+                if crit and 0 <= dx < ancho_display and 0 <= dy < alto_display:
                     col = COLORES_RGB[crit]
                     r = escala_punto
                     dibujo.ellipse((dx - r, dy - r, dx + r, dy + r), fill=col, outline=col)
@@ -373,7 +387,7 @@ with tab_medicion:
 
             if coords is not None:
                 clave_act = st.session_state.seleccion_activa
-                clic_id = (clave_act, coords["x"], coords["y"])
+                clic_id = (clave_act, int(coords["x"]), int(coords["y"]))
                 if clic_id != st.session_state.ultimo_clic_id:
                     st.session_state.ultimo_clic_id = clic_id
                     st.session_state.muestras_ref[clave_act] = (int(coords["x"]), int(coords["y"]))
@@ -382,9 +396,8 @@ with tab_medicion:
                         k: (int(dx / escala_img), int(dy / escala_img))
                         for k, (dx, dy) in st.session_state.muestras_ref.items()
                     }
-                    st.session_state.centroides_guardados.update(
-                        calcular_centroides_desde_imagen(rgb_base, puntos_orig, radio_muestreo)
-                    )
+                    nuevos_cent = calcular_centroides_desde_imagen(rgb_base, puntos_orig, radio_muestreo)
+                    st.session_state.centroides_guardados.update(nuevos_cent)
                     st.rerun()
 
             if st.button("Limpiar muestras y referencias"):
@@ -404,6 +417,7 @@ with tab_medicion:
             filas = []
 
             for archivo in archivos:
+                archivo.seek(0)
                 img_pil = Image.open(archivo).convert("RGB")
                 rgb_arr = np.array(img_pil)
                 mezcla, met = segmentar_con_centroides(rgb_arr, centroides_activos)
