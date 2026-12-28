@@ -1,9 +1,8 @@
-import base64
 import io
 import json
 import math
-import mimetypes
 import os
+from pathlib import Path
 import numpy as np
 import pandas as pd
 from PIL import Image, ImageDraw
@@ -15,6 +14,8 @@ st.set_page_config(
     page_title="Medición de la cobertura de suelos",
     layout="wide",
 )
+
+BASE_DIR = Path(__file__).resolve().parent
 
 CRITERIOS = [
     "Suelo",
@@ -53,18 +54,28 @@ ESTILO_INTA = {
     "gris_borde": "#DCE2EA",
     "texto": "#404040",
     "texto_suave": "#5F6B7A",
-    "logo_path": "assets/logo_inta_blanco.png",
+    "logo_candidatos": [
+        "assets/logo_inta_blanco.png",
+        "assets/logo_inta.png",
+        "assets/logo_inta.jpg",
+        "assets/logo_inta.jpeg",
+        "assets/inta_logo.png",
+    ],
 }
 
 
-def _logo_data_uri(logo_path):
-    if not logo_path or not os.path.exists(logo_path):
-        return None
-    mime, _ = mimetypes.guess_type(logo_path)
-    mime = mime or "image/png"
-    with open(logo_path, "rb") as f:
-        b64 = base64.b64encode(f.read()).decode("ascii")
-    return f"data:{mime};base64,{b64}"
+def resolver_logo_inta(cfg):
+    for rel in cfg.get("logo_candidatos", []):
+        ruta = BASE_DIR / rel
+        if ruta.is_file():
+            return str(ruta)
+
+    assets_dir = BASE_DIR / "assets"
+    if assets_dir.is_dir():
+        for arch in sorted(assets_dir.iterdir()):
+            if arch.is_file() and arch.suffix.lower() in {".png", ".jpg", ".jpeg", ".webp"}:
+                return str(arch)
+    return None
 
 
 def aplicar_identidad_inta(cfg):
@@ -82,16 +93,17 @@ def aplicar_identidad_inta(cfg):
                 padding-bottom: 2.5rem;
                 max-width: 1260px;
             }}
-            .inta-banner {{
+
+            /* Banda superior institucional (marcador via :has) */
+            div[data-testid="stVerticalBlock"]:has(> div.inta-top-marker) {{
                 background: {cfg["azul_primario"]};
                 border-bottom: 4px solid {cfg["azul_palido"]};
                 border-radius: 6px;
                 padding: 16px 24px;
                 margin-bottom: 1.2rem;
-                display: flex;
-                align-items: center;
-                justify-content: space-between;
-                gap: 20px;
+            }}
+            .inta-top-marker, .inta-bottom-marker {{
+                display: none;
             }}
             .inta-banner-left {{
                 border-left: 2px solid #FFFFFF;
@@ -110,14 +122,43 @@ def aplicar_identidad_inta(cfg):
                 font-weight: 300;
                 color: #FFFFFF;
             }}
-            .inta-logo-top {{
-                height: 46px;
-                width: auto;
-                max-width: 240px;
-                object-fit: contain;
-                display: block;
-                flex-shrink: 0;
+
+            /* Banda inferior institucional mas fina */
+            div[data-testid="stVerticalBlock"]:has(> div.inta-bottom-marker) {{
+                margin-top: 2.5rem;
+                background: {cfg["azul_primario"]};
+                border-top: 3px solid {cfg["azul_palido"]};
+                border-radius: 6px;
+                padding: 8px 20px;
             }}
+            .inta-footer-text {{
+                font-size: 0.82rem;
+                color: #FFFFFF;
+                margin: 0;
+                line-height: 1.35;
+            }}
+            .inta-footer-right-text {{
+                font-size: 0.82rem;
+                color: #FFFFFF;
+                margin: 0;
+                text-align: right;
+                line-height: 1.35;
+            }}
+
+            /* Imagenes dentro de las bandas INTA: preservar proporcion */
+            div[data-testid="stVerticalBlock"]:has(> div.inta-top-marker) img {{
+                max-height: 52px;
+                width: auto !important;
+                object-fit: contain;
+            }}
+            div[data-testid="stVerticalBlock"]:has(> div.inta-bottom-marker) img {{
+                max-height: 28px;
+                width: auto !important;
+                object-fit: contain;
+                margin-left: auto;
+            }}
+
+            /* Pestanas sobrias */
             .stTabs [data-baseweb="tab-list"] {{
                 gap: 6px;
                 border-bottom: 1px solid {cfg["gris_borde"]};
@@ -133,6 +174,8 @@ def aplicar_identidad_inta(cfg):
                 font-weight: 700 !important;
                 border-bottom: 3px solid {cfg["azul_primario"]} !important;
             }}
+
+            /* Botones sobrios */
             .stDownloadButton > button,
             .stButton > button[kind="primary"] {{
                 background-color: {cfg["azul_primario"]};
@@ -146,34 +189,6 @@ def aplicar_identidad_inta(cfg):
                 background-color: {cfg["azul_secundario"]};
                 color: #FFFFFF;
             }}
-            .inta-footer {{
-                margin-top: 2.5rem;
-                background: {cfg["azul_primario"]};
-                border-top: 3px solid {cfg["azul_palido"]};
-                border-radius: 6px;
-                padding: 8px 20px;
-                min-height: 42px;
-                font-size: 0.8rem;
-                color: #FFFFFF;
-                display: flex;
-                align-items: center;
-                justify-content: space-between;
-                gap: 16px;
-            }}
-            .inta-footer-right {{
-                display: flex;
-                align-items: center;
-                gap: 12px;
-                color: #FFFFFF;
-            }}
-            .inta-logo-footer {{
-                height: 26px;
-                width: auto;
-                max-width: 150px;
-                object-fit: contain;
-                display: block;
-                flex-shrink: 0;
-            }}
         </style>
         """,
         unsafe_allow_html=True,
@@ -181,47 +196,45 @@ def aplicar_identidad_inta(cfg):
 
 
 def render_cabecera_inta(cfg):
-    logo_uri = _logo_data_uri(cfg.get("logo_path"))
-    logo_html = (
-        f'<img class="inta-logo-top" src="{logo_uri}" alt="Logo {cfg["institucion"]}">'
-        if logo_uri
-        else ""
-    )
-    st.markdown(
-        f"""
-        <div class="inta-banner">
-            <div class="inta-banner-left">
-                <div>
+    logo_path = resolver_logo_inta(cfg)
+    with st.container():
+        st.markdown('<div class="inta-top-marker"></div>', unsafe_allow_html=True)
+        col_txt, col_logo = st.columns([4, 1], vertical_alignment="center")
+        with col_txt:
+            st.markdown(
+                f"""
+                <div class="inta-banner-left">
                     <h1 class="inta-title">{cfg["titulo_app"]}</h1>
                     <p class="inta-subtitle">{cfg["institucion"]} · {cfg["subtitulo"]}</p>
                 </div>
-            </div>
-            {logo_html}
-        </div>
-        """,
-        unsafe_allow_html=True,
-    )
+                """,
+                unsafe_allow_html=True,
+            )
+        with col_logo:
+            if logo_path:
+                st.image(logo_path, use_container_width=False)
 
 
 def render_pie_inta(cfg):
-    logo_uri = _logo_data_uri(cfg.get("logo_path"))
-    logo_html = (
-        f'<img class="inta-logo-footer" src="{logo_uri}" alt="Logo {cfg["institucion"]}">'
-        if logo_uri
-        else ""
-    )
-    st.markdown(
-        f"""
-        <div class="inta-footer">
-            <span>{cfg["institucion"]} — {cfg["subtitulo"]}</span>
-            <div class="inta-footer-right">
-                <span>{cfg["titulo_app"]}</span>
-                {logo_html}
-            </div>
-        </div>
-        """,
-        unsafe_allow_html=True,
-    )
+    logo_path = resolver_logo_inta(cfg)
+    with st.container():
+        st.markdown('<div class="inta-bottom-marker"></div>', unsafe_allow_html=True)
+        col_izq, col_der = st.columns([3, 2], vertical_alignment="center")
+        with col_izq:
+            st.markdown(
+                f'<p class="inta-footer-text">{cfg["institucion"]} — {cfg["subtitulo"]}</p>',
+                unsafe_allow_html=True,
+            )
+        with col_der:
+            c_lbl, c_img = st.columns([2, 1], vertical_alignment="center")
+            with c_lbl:
+                st.markdown(
+                    f'<p class="inta-footer-right-text">{cfg["titulo_app"]}</p>',
+                    unsafe_allow_html=True,
+                )
+            with c_img:
+                if logo_path:
+                    st.image(logo_path, use_container_width=False)
 
 
 aplicar_identidad_inta(ESTILO_INTA)
