@@ -42,13 +42,14 @@ BORDE_CRITERIO = {
     "Rastrojos o mantillo": "#dc2626",
 }
 
+# Inicializar estados persistentes
 st.session_state.setdefault("muestras_ref", {})
 st.session_state.setdefault("centroides_guardados", {})
 st.session_state.setdefault("seleccion_activa", "Suelo_1")
 st.session_state.setdefault("modo_clic", "Criterio")  # "Criterio" | "Regla_1" | "Regla_2" | "Centro_cuadrado"
 st.session_state.setdefault("regla_pts", {})  # "Regla_1": (dx, dy), "Regla_2": (dx, dy)
-st.session_state.setdefault("centro_cuadrado", None)
 st.session_state.setdefault("ultimo_clic_id", None)
+st.session_state.setdefault("centros_por_foto", {})  # nombre_archivo: (cx_disp, cy_disp)
 
 
 def parsear_clave(clave: str):
@@ -270,35 +271,22 @@ with tab_instrucciones:
     st.subheader("Instrucciones de uso")
     st.markdown(
         """
-        ### 1. Cómo tomar y cargar las fotografías
-        * **Encuadre recomendado:** tomá la foto lo más perpendicular posible al suelo (idealmente a ~1 m), incluyendo una **regla o escala física** visible en el plano del terreno (como en la foto de ejemplo) y evitando sombras duras que tapen todo el cuadro.
-        * **Formatos y lote:** andá a la pestaña **Medición**, hacé clic en **Cargar fotografías (JPG / PNG)** (o arrastrá los archivos) y seleccioná una o varias imágenes. La primera foto se usa como base para marcar los puntos de calibración y la regla.
+        ### 1. Fotografía de Referencia Inicial (Calibración Única)
+        * **Carga del lote:** cargá todas las fotografías del ensayo en la pestaña **Medición**. La primera imagen funcionará como **Fotografía de Referencia**.
+        * **Calibración de color una sola vez:** marcá todos los puntos de referencia de los criterios (**Suelo**, **Rastrojos**, **Arvense**, **Cultivada**) en sus distintos niveles (`_1`, `_2`, `_3`) **exclusivamente sobre la primera foto**. El sistema guardará estos matices y los aplicará de manera uniforme a todas las demás fotos de la tanda.
 
-        ### 2. Reutilizar referencias de color (opcional)
-        * Si ya tenés una calibración previa de una tanda similar, abrí **Referencias de color guardadas (cargar / exportar)** y subí el archivo `.json`.
-        * Al terminar de calibrar una tanda nueva, descargá el `.json` para reutilizar esos centroides CIELAB en futuras mediciones.
+        ### 2. Centros de Cuadrado Modificables por Foto
+        * Al elegir **Cuadrado desde regla**, calibrá la regla una vez en la primera foto para determinar `px/cm`.
+        * **Cada foto puede tener su propio centro:** si la cámara se movió, o si en las fotos siguientes el cuadrante está desplazado, podés seleccionar la foto en la lista de resultados, hacer clic en **"Mover centro del cuadrado"** y hacer clic directamente sobre esa foto para reubicar su área de análisis. El sistema recalculará los porcentajes inmediatamente para esa imagen.
 
-        ### 3. Definir el área de cálculo (completa o cuadrado desde regla)
-        * En **Área de cálculo**, elegí **Imagen completa** o **Cuadrado desde regla**.
-        * Si elegís **Cuadrado desde regla**:
-          1. Ingresá el **Largo de la regla (cm)** y el **Lado del cuadrado (cm)** deseado.
-          2. Hacé clic en **Marcar Regla_1** y clicá un extremo de la regla en la foto; luego hacé clic en **Marcar Regla_2** y clicá el otro extremo.
-          3. Hacé clic en **Marcar Centro cuadrado** y clicá el centro donde querés ubicar el cuadrado.
-          4. Recordá volver a **Criterio** (o usar **Activar...**) para seguir marcando tonos.
-
-        ### 4. Marcar los criterios y matices
-        * Ajustá **Escala del punto marcador (px)** (tamaño visual del punto) y **Radio de muestreo cromático (px)** (ventana promediada en CIELAB).
-        * En **Criterio**, cada categoría tiene 3 niveles (`_1`, `_2`, `_3`):
-          * **Suelo** (negro)
-          * **Rastrojos o mantillo** (rojo brilloso)
-          * **Vegetación arvense** (amarillo)
-          * **Vegetación cultivada** (verde brilloso; útil por ejemplo para separar hojas verdes y flores blancas)
-        * Hacé clic en **Activar <Criterio_n>** y luego clicá sobre una zona limpia de ese matiz en la imagen.
-        * **Regla de cálculo:** varios niveles del mismo criterio se suman en ese criterio; si un criterio no tiene marcas, queda en `0.00%`.
-
-        ### 5. Revisar y exportar resultados
-        * Verificá en cada foto la comparativa **Original vs. Procesada** (fuera del cuadrado se atenúa para auditar el recorte).
-        * Descargá la imagen comparativa en **PNG** por fotografía y la **planilla en Excel (.xlsx)** con los porcentajes y la trazabilidad del área.
+        ### 3. Procedimiento paso a paso
+        1. Subí las fotos en **Medición**.
+        2. Calibrá la regla marcando **Regla_1** y **Regla_2** sobre los extremos en la primera foto.
+        3. Indicá el lado en cm del cuadrado (p. ej. 40 cm).
+        4. Seleccioná el centro inicial en la foto de referencia.
+        5. Marcá los niveles de color (`Suelo_1`, `Cultivada_1`, etc.) en la foto de referencia.
+        6. Revisá cada foto de la tanda. Si en alguna foto el cuadrante quedó descentrado, hacé clic en **"Ajustar Centro"** sobre esa imagen y reubicá el cuadrado.
+        7. Descargá el reporte en **Excel (.xlsx)** y los **PNG** comparativos.
         """
     )
 
@@ -365,7 +353,7 @@ with tab_medicion:
                 if st.button("Marcar Regla_2", use_container_width=True):
                     st.session_state.modo_clic = "Regla_2"
             with r4:
-                if st.button("Marcar Centro cuadrado", use_container_width=True):
+                if st.button("Marcar Centro (Foto Ref.)", use_container_width=True):
                     st.session_state.modo_clic = "Centro_cuadrado"
                 if st.button("Volver a Criterio", use_container_width=True):
                     st.session_state.modo_clic = "Criterio"
@@ -409,6 +397,10 @@ with tab_medicion:
             st.markdown(f"**Modo de clic:** `{st.session_state.modo_clic}`")
 
         if archivos:
+            foto_ref_nombre = archivos[0].name
+            st.subheader(f"Fotografía de Referencia Inicial: {foto_ref_nombre}")
+            st.caption("Marcá acá todos los puntos de referencia de color y calibración de regla. Se aplicarán a las demás fotos.")
+
             archivos[0].seek(0)
             img_base = Image.open(archivos[0]).convert("RGB")
             rgb_base = np.array(img_base)
@@ -445,7 +437,11 @@ with tab_medicion:
                 if dist_orig > 0 and modo_area == "Cuadrado desde regla":
                     px_por_cm = dist_orig / float(largo_regla_cm)
 
-            centro_disp = st.session_state.centro_cuadrado
+            # Inicializar centro de la foto de referencia si no existe
+            if foto_ref_nombre not in st.session_state.centros_por_foto:
+                st.session_state.centros_por_foto[foto_ref_nombre] = (ancho_display // 2, alto_display // 2)
+
+            centro_disp = st.session_state.centros_por_foto[foto_ref_nombre]
             if modo_area == "Cuadrado desde regla" and px_por_cm and centro_disp:
                 lado_px_disp = lado_cuadrado_cm * px_por_cm * escala_img
                 mitad_d = lado_px_disp / 2.0
@@ -455,6 +451,7 @@ with tab_medicion:
                     outline=(255, 255, 255),
                     width=3,
                 )
+                dibujo.ellipse((cx_d - 4, cy_d - 4, cx_d + 4, cy_d + 4), fill=(255, 255, 255))
 
             coords = streamlit_image_coordinates(
                 img_marcada,
@@ -473,7 +470,7 @@ with tab_medicion:
                         st.session_state.regla_pts[modo_c] = (cx_click, cy_click)
                         st.session_state.modo_clic = "Criterio"
                     elif modo_c == "Centro_cuadrado":
-                        st.session_state.centro_cuadrado = (cx_click, cy_click)
+                        st.session_state.centros_por_foto[foto_ref_nombre] = (cx_click, cy_click)
                         st.session_state.modo_clic = "Criterio"
                     else:
                         clave_act = st.session_state.seleccion_activa
@@ -491,28 +488,37 @@ with tab_medicion:
                 st.session_state.muestras_ref = {}
                 st.session_state.centroides_guardados = {}
                 st.session_state.regla_pts = {}
-                st.session_state.centro_cuadrado = None
+                st.session_state.centros_por_foto = {}
                 st.session_state.ultimo_clic_id = None
                 st.rerun()
 
         centroides_activos = st.session_state.centroides_guardados
         if len(centroides_activos) < 2:
-            st.warning("Marcá al menos dos referencias en total (o cargá un .json) para calcular.")
+            st.warning("Marcá al menos dos referencias de color en la foto de referencia inicial para calcular.")
         elif modo_area == "Cuadrado desde regla" and (px_por_cm is None or centro_disp is None):
-            st.warning("Para usar el cuadrado desde regla, marcá Regla_1, Regla_2 y el Centro cuadrado sobre la foto.")
+            st.warning("Marcá Regla_1, Regla_2 y el Centro sobre la foto de referencia.")
         elif archivos:
-            st.subheader("Resultados por fotografía")
+            st.subheader("Análisis del lote de fotografías")
             filas = []
 
-            for archivo in archivos:
+            for idx_f, archivo in enumerate(archivos):
                 archivo.seek(0)
                 img_pil = Image.open(archivo).convert("RGB")
                 rgb_arr = np.array(img_pil)
                 h_i, w_i, _ = rgb_arr.shape
 
-                if modo_area == "Cuadrado desde regla" and px_por_cm and centro_disp:
-                    cx_orig = int(centro_disp[0] / escala_img)
-                    cy_orig = int(centro_disp[1] / escala_img)
+                # Inicializar centro para esta fotografía si no existe
+                if archivo.name not in st.session_state.centros_por_foto:
+                    # Copiar el centro de la foto de referencia o usar el centro geométrico
+                    st.session_state.centros_por_foto[archivo.name] = st.session_state.centros_por_foto.get(
+                        foto_ref_nombre, (ancho_display // 2, alto_display // 2)
+                    )
+
+                c_f_disp = st.session_state.centros_por_foto[archivo.name]
+
+                if modo_area == "Cuadrado desde regla" and px_por_cm:
+                    cx_orig = int(c_f_disp[0] / escala_img)
+                    cy_orig = int(c_f_disp[1] / escala_img)
                     lado_px_orig = int(round(lado_cuadrado_cm * px_por_cm))
                     roi_mask = construir_mascara_cuadrado(h_i, w_i, cx_orig, cy_orig, lado_px_orig)
                 else:
@@ -520,13 +526,29 @@ with tab_medicion:
 
                 mezcla, met = segmentar_en_area(rgb_arr, centroides_activos, roi_mask)
 
-                with st.expander(f"{archivo.name} — Suelo cubierto: {met['pct_suelo_cubierto']}%", expanded=True):
+                # Expander por cada foto con opción de reajustar centro individualmente
+                es_ref = " (Referencia)" if idx_f == 0 else ""
+                with st.expander(f"{archivo.name}{es_ref} — Suelo cubierto: {met['pct_suelo_cubierto']}%", expanded=True):
                     m1, m2, m3, m4, m5 = st.columns(5)
                     m1.metric("% Suelo cubierto", f"{met['pct_suelo_cubierto']}%")
                     m2.metric("% Suelo", f"{met['pct_suelo']}%")
                     m3.metric("% Rastrojos o mantillo", f"{met['pct_rastrojos_o_mantillo']}%")
                     m4.metric("% Vegetación arvense", f"{met['pct_vegetacion_arvense']}%")
                     m5.metric("% Vegetación cultivada", f"{met['pct_vegetacion_cultivada']}%")
+
+                    # Modificación interactiva del centro para esta foto específica
+                    if modo_area == "Cuadrado desde regla":
+                        c_ajust1, c_ajust2 = st.columns([1, 4])
+                        with c_ajust1:
+                            x_in = st.number_input(f"Centro X (px) - {archivo.name}", 0, ancho_display, int(c_f_disp[0]), key=f"x_in_{archivo.name}")
+                            y_in = st.number_input(f"Centro Y (px) - {archivo.name}", 0, alto_display, int(c_f_disp[1]), key=f"y_in_{archivo.name}")
+                            if (x_in, y_in) != c_f_disp:
+                                st.session_state.centros_por_foto[archivo.name] = (x_in, y_in)
+                                st.rerun()
+
+                        with c_ajust2:
+                            st.write("**Ajustar centro por coordenadas o usar controles:**")
+                            st.caption("El cuadrado de análisis se recalculará inmediatamente con la calibración cromática inicial.")
 
                     c_izq, c_der = st.columns(2)
                     c_izq.image(img_pil, caption="Fotografía original", use_container_width=True)
@@ -544,7 +566,10 @@ with tab_medicion:
 
                 filas.append({
                     "fotografia": archivo.name,
+                    "es_referencia": "Sí" if idx_f == 0 else "No",
                     "modo_area": modo_area,
+                    "centro_x_disp": c_f_disp[0],
+                    "centro_y_disp": c_f_disp[1],
                     "lado_cuadrado_cm": lado_cuadrado_cm if modo_area == "Cuadrado desde regla" else None,
                     "px_por_cm": round(px_por_cm, 2) if px_por_cm else None,
                     **met,
