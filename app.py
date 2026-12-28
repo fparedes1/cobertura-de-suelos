@@ -1,6 +1,7 @@
 import io
 import json
 import math
+import os
 import numpy as np
 import pandas as pd
 from PIL import Image, ImageDraw
@@ -12,8 +13,6 @@ st.set_page_config(
     page_title="Medición de la cobertura de suelos",
     layout="wide",
 )
-
-st.title("Medición de la cobertura de suelos")
 
 CRITERIOS = [
     "Suelo",
@@ -42,14 +41,142 @@ BORDE_CRITERIO = {
     "Rastrojos o mantillo": "#dc2626",
 }
 
-# Inicializar estados persistentes
+ESTILO_INTA = {
+    "institucion": "Instituto Nacional de Tecnología Agropecuaria",
+    "subtitulo": "Argentina",
+    "titulo_app": "Medición de la cobertura de suelos",
+    "azul_primario": "#466183",
+    "azul_secundario": "#768BA6",
+    "azul_palido": "#A3B3C6",
+    "gris_borde": "#DCE2EA",
+    "texto": "#404040",
+    "texto_suave": "#5F6B7A",
+    "logo_path": "assets/logo_inta_blanco.png",
+}
+
+
+def aplicar_identidad_inta(cfg: dict) -> None:
+    st.markdown(
+        f"""
+        <style>
+            @import url('https://fonts.googleapis.com/css2?family=Roboto:wght@300;400;500;700&display=swap');
+
+            html, body, [class*="css"] {{
+                font-family: 'Roboto', 'Arial', sans-serif;
+                color: {cfg["texto"]};
+            }}
+            .block-container {{
+                padding-top: 1.25rem;
+                padding-bottom: 2.5rem;
+                max-width: 1260px;
+            }}
+            .inta-banner {{
+                background: {cfg["azul_primario"]};
+                border-bottom: 4px solid {cfg["azul_palido"]};
+                border-radius: 6px;
+                padding: 16px 24px;
+                margin-bottom: 1.2rem;
+            }}
+            .inta-banner-left {{
+                border-left: 2px solid #FFFFFF;
+                padding-left: 16px;
+            }}
+            .inta-title {{
+                margin: 0;
+                font-size: 1.55rem;
+                font-weight: 700;
+                color: #FFFFFF;
+                line-height: 1.2;
+            }}
+            .inta-subtitle {{
+                margin: 3px 0 0 0;
+                font-size: 0.9rem;
+                font-weight: 300;
+                color: {cfg["gris_borde"]};
+            }}
+            .stTabs [data-baseweb="tab-list"] {{
+                gap: 6px;
+                border-bottom: 1px solid {cfg["gris_borde"]};
+                margin-bottom: 1rem;
+            }}
+            .stTabs [data-baseweb="tab"] {{
+                font-weight: 500;
+                color: {cfg["texto_suave"]};
+                padding: 8px 16px;
+            }}
+            .stTabs [aria-selected="true"] {{
+                color: {cfg["azul_primario"]} !important;
+                font-weight: 700 !important;
+                border-bottom: 3px solid {cfg["azul_primario"]} !important;
+            }}
+            .stDownloadButton > button,
+            .stButton > button[kind="primary"] {{
+                background-color: {cfg["azul_primario"]};
+                color: #FFFFFF;
+                border: none;
+                border-radius: 4px;
+                font-weight: 500;
+            }}
+            .stDownloadButton > button:hover,
+            .stButton > button[kind="primary"]:hover {{
+                background-color: {cfg["azul_secundario"]};
+                color: #FFFFFF;
+            }}
+            .inta-footer {{
+                margin-top: 2.5rem;
+                padding-top: 0.75rem;
+                border-top: 1px solid {cfg["gris_borde"]};
+                font-size: 0.8rem;
+                color: {cfg["texto_suave"]};
+                display: flex;
+                justify-content: space-between;
+            }}
+        </style>
+        """,
+        unsafe_allow_html=True,
+    )
+
+
+def render_cabecera_inta(cfg: dict) -> None:
+    st.markdown(
+        f"""
+        <div class="inta-banner">
+            <div class="inta-banner-left">
+                <div>
+                    <h1 class="inta-title">{cfg["titulo_app"]}</h1>
+                    <p class="inta-subtitle">{cfg["institucion"]} · {cfg["subtitulo"]}</p>
+                </div>
+            </div>
+        </div>
+        """,
+        unsafe_allow_html=True,
+    )
+    if cfg.get("logo_path") and os.path.exists(cfg["logo_path"]):
+        st.image(cfg["logo_path"], width=220)
+
+
+def render_pie_inta(cfg: dict) -> None:
+    st.markdown(
+        f"""
+        <div class="inta-footer">
+            <span>{cfg["institucion"]} — {cfg["subtitulo"]}</span>
+            <span>{cfg["titulo_app"]}</span>
+        </div>
+        """,
+        unsafe_allow_html=True,
+    )
+
+
+aplicar_identidad_inta(ESTILO_INTA)
+render_cabecera_inta(ESTILO_INTA)
+
 st.session_state.setdefault("muestras_ref", {})
 st.session_state.setdefault("centroides_guardados", {})
 st.session_state.setdefault("seleccion_activa", "Suelo_1")
-st.session_state.setdefault("modo_clic", "Criterio")  # "Criterio" | "Regla_1" | "Regla_2" | "Centro_cuadrado"
-st.session_state.setdefault("regla_pts", {})  # "Regla_1": (dx, dy), "Regla_2": (dx, dy)
+st.session_state.setdefault("modo_clic", "Criterio")
+st.session_state.setdefault("regla_pts", {})
 st.session_state.setdefault("ultimo_clic_id", None)
-st.session_state.setdefault("centros_por_foto", {})  # nombre_archivo: (cx_disp, cy_disp)
+st.session_state.setdefault("centros_por_foto", {})
 
 
 def parsear_clave(clave: str):
@@ -113,6 +240,7 @@ def segmentar_en_area(
             "pct_rastrojos_o_mantillo": 0.0,
             "pct_vegetacion_arvense": 0.0,
             "pct_vegetacion_cultivada": 0.0,
+            "pixeles_analizados": 0,
         }
         return rgb.copy(), zeros
 
@@ -131,6 +259,7 @@ def segmentar_en_area(
             "pct_rastrojos_o_mantillo": 0.0,
             "pct_vegetacion_arvense": 0.0,
             "pct_vegetacion_cultivada": 0.0,
+            "pixeles_analizados": total_roi,
         }
         return rgb.copy(), zeros
 
@@ -271,22 +400,19 @@ with tab_instrucciones:
     st.subheader("Instrucciones de uso")
     st.markdown(
         """
-        ### 1. Fotografía de Referencia Inicial (Calibración Única)
-        * **Carga del lote:** cargá todas las fotografías del ensayo en la pestaña **Medición**. La primera imagen funcionará como **Fotografía de Referencia**.
-        * **Calibración de color una sola vez:** marcá todos los puntos de referencia de los criterios (**Suelo**, **Rastrojos**, **Arvense**, **Cultivada**) en sus distintos niveles (`_1`, `_2`, `_3`) **exclusivamente sobre la primera foto**. El sistema guardará estos matices y los aplicará de manera uniforme a todas las demás fotos de la tanda.
+        ### 1. Cargar las fotografías
+        * Andá a **Medición**, hacé clic en **Cargar fotografías (JPG / PNG)** y seleccioná las imágenes del lote. La primera foto actúa como referencia inicial de calibración.
 
-        ### 2. Centros de Cuadrado Modificables por Foto
-        * Al elegir **Cuadrado desde regla**, calibrá la regla una vez en la primera foto para determinar `px/cm`.
-        * **Cada foto puede tener su propio centro:** si la cámara se movió, o si en las fotos siguientes el cuadrante está desplazado, podés seleccionar la foto en la lista de resultados, hacer clic en **"Mover centro del cuadrado"** y hacer clic directamente sobre esa foto para reubicar su área de análisis. El sistema recalculará los porcentajes inmediatamente para esa imagen.
+        ### 2. Calibrar regla y criterios en la foto inicial
+        * Si usás **Cuadrado desde regla**, ingresá el largo de la regla y el lado del cuadrado en cm, marcá **Regla_1** y **Regla_2** y ubicá el centro.
+        * Seleccioná un nivel (`_1`, `_2`, `_3`) dentro del recuadro del criterio (**Suelo**, **Rastrojos o mantillo**, **Vegetación arvense**, **Vegetación cultivada**) y hacé clic sobre la foto. Varios niveles de un mismo criterio se suman; si no se marca ninguno, queda en `0.00%`.
 
-        ### 3. Procedimiento paso a paso
-        1. Subí las fotos en **Medición**.
-        2. Calibrá la regla marcando **Regla_1** y **Regla_2** sobre los extremos en la primera foto.
-        3. Indicá el lado en cm del cuadrado (p. ej. 40 cm).
-        4. Seleccioná el centro inicial en la foto de referencia.
-        5. Marcá los niveles de color (`Suelo_1`, `Cultivada_1`, etc.) en la foto de referencia.
-        6. Revisá cada foto de la tanda. Si en alguna foto el cuadrante quedó descentrado, hacé clic en **"Ajustar Centro"** sobre esa imagen y reubicá el cuadrado.
-        7. Descargá el reporte en **Excel (.xlsx)** y los **PNG** comparativos.
+        ### 3. Reutilizar referencias y ajustar centros
+        * Podés guardar o cargar centroides en formato `.json`.
+        * En cada foto del lote podés ajustar las coordenadas `Centro X` y `Centro Y` para desplazar el cuadrado de análisis.
+
+        ### 4. Exportar resultados
+        * Descargá cada comparativa en **PNG** y la planilla completa en **Excel (.xlsx)**.
         """
     )
 
@@ -399,7 +525,7 @@ with tab_medicion:
         if archivos:
             foto_ref_nombre = archivos[0].name
             st.subheader(f"Fotografía de Referencia Inicial: {foto_ref_nombre}")
-            st.caption("Marcá acá todos los puntos de referencia de color y calibración de regla. Se aplicarán a las demás fotos.")
+            st.caption("Marcá acá los puntos de referencia de color y la regla. Se aplicarán a las demás fotos.")
 
             archivos[0].seek(0)
             img_base = Image.open(archivos[0]).convert("RGB")
@@ -437,7 +563,6 @@ with tab_medicion:
                 if dist_orig > 0 and modo_area == "Cuadrado desde regla":
                     px_por_cm = dist_orig / float(largo_regla_cm)
 
-            # Inicializar centro de la foto de referencia si no existe
             if foto_ref_nombre not in st.session_state.centros_por_foto:
                 st.session_state.centros_por_foto[foto_ref_nombre] = (ancho_display // 2, alto_display // 2)
 
@@ -507,9 +632,7 @@ with tab_medicion:
                 rgb_arr = np.array(img_pil)
                 h_i, w_i, _ = rgb_arr.shape
 
-                # Inicializar centro para esta fotografía si no existe
                 if archivo.name not in st.session_state.centros_por_foto:
-                    # Copiar el centro de la foto de referencia o usar el centro geométrico
                     st.session_state.centros_por_foto[archivo.name] = st.session_state.centros_por_foto.get(
                         foto_ref_nombre, (ancho_display // 2, alto_display // 2)
                     )
@@ -526,7 +649,6 @@ with tab_medicion:
 
                 mezcla, met = segmentar_en_area(rgb_arr, centroides_activos, roi_mask)
 
-                # Expander por cada foto con opción de reajustar centro individualmente
                 es_ref = " (Referencia)" if idx_f == 0 else ""
                 with st.expander(f"{archivo.name}{es_ref} — Suelo cubierto: {met['pct_suelo_cubierto']}%", expanded=True):
                     m1, m2, m3, m4, m5 = st.columns(5)
@@ -536,7 +658,6 @@ with tab_medicion:
                     m4.metric("% Vegetación arvense", f"{met['pct_vegetacion_arvense']}%")
                     m5.metric("% Vegetación cultivada", f"{met['pct_vegetacion_cultivada']}%")
 
-                    # Modificación interactiva del centro para esta foto específica
                     if modo_area == "Cuadrado desde regla":
                         c_ajust1, c_ajust2 = st.columns([1, 4])
                         with c_ajust1:
@@ -545,10 +666,9 @@ with tab_medicion:
                             if (x_in, y_in) != c_f_disp:
                                 st.session_state.centros_por_foto[archivo.name] = (x_in, y_in)
                                 st.rerun()
-
                         with c_ajust2:
-                            st.write("**Ajustar centro por coordenadas o usar controles:**")
-                            st.caption("El cuadrado de análisis se recalculará inmediatamente con la calibración cromática inicial.")
+                            st.write("**Ajustar centro por coordenadas:**")
+                            st.caption("El cuadrado de análisis se recalcula con la calibración cromática inicial.")
 
                     c_izq, c_der = st.columns(2)
                     c_izq.image(img_pil, caption="Fotografía original", use_container_width=True)
@@ -585,3 +705,5 @@ with tab_medicion:
                 file_name="medicion_cobertura_suelos.xlsx",
                 mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
             )
+
+render_pie_inta(ESTILO_INTA)
